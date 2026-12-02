@@ -50,8 +50,9 @@ CREATE OR REPLACE FUNCTION record_token_price_observation(
     p_source_updated_at TIMESTAMPTZ DEFAULT NULL
 ) RETURNS VOID
 LANGUAGE SQL
+SET search_path = ''
 AS $$
-    INSERT INTO token_price_history (region, price_copper, source, source_key, observed_at, source_updated_at)
+    INSERT INTO public.token_price_history (region, price_copper, source, source_key, observed_at, source_updated_at)
     VALUES (upper(p_region), p_price_copper, p_source, p_source_key, p_observed_at, p_source_updated_at)
     ON CONFLICT (region, source, source_key) DO NOTHING;
 $$;
@@ -71,6 +72,7 @@ CREATE OR REPLACE FUNCTION get_token_price_ranges(
 )
 LANGUAGE SQL
 STABLE
+SET search_path = ''
 AS $$
     SELECT
         MIN(price_copper) FILTER (WHERE observed_at >= p_as_of - INTERVAL '28 days'),
@@ -81,7 +83,7 @@ AS $$
         MIN(observed_at),
         COALESCE(MIN(observed_at) <= p_as_of - INTERVAL '364 days', FALSE),
         COALESCE(BOOL_OR(source = 'wowtoken_app_backfill'), FALSE)
-    FROM token_price_history
+    FROM public.token_price_history
     WHERE region = upper(p_region)
       AND observed_at >= p_as_of - INTERVAL '365 days'
       AND observed_at <= p_as_of;
@@ -96,7 +98,7 @@ ALTER TABLE token_price_maintenance ENABLE ROW LEVEL SECURITY;
 CREATE OR REPLACE FUNCTION prune_token_price_history() RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
     previous_prune TIMESTAMPTZ;
@@ -104,14 +106,14 @@ DECLARE
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtext('token_price_history_prune'));
     SELECT last_pruned_at INTO previous_prune
-      FROM token_price_maintenance WHERE id = 'history_prune';
+      FROM public.token_price_maintenance WHERE id = 'history_prune';
 
     IF previous_prune IS NOT NULL AND previous_prune > current_time_utc - INTERVAL '1 day' THEN
         RETURN FALSE;
     END IF;
 
-    DELETE FROM token_price_history WHERE observed_at < current_time_utc - INTERVAL '365 days';
-    INSERT INTO token_price_maintenance (id, last_pruned_at)
+    DELETE FROM public.token_price_history WHERE observed_at < current_time_utc - INTERVAL '365 days';
+    INSERT INTO public.token_price_maintenance (id, last_pruned_at)
     VALUES ('history_prune', current_time_utc)
     ON CONFLICT (id) DO UPDATE SET last_pruned_at = EXCLUDED.last_pruned_at;
     RETURN TRUE;
